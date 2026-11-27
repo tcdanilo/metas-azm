@@ -1,13 +1,14 @@
 # Robô que mantém o banco do Supabase ativo.
-# O plano grátis do Supabase pausa o projeto depois de 7 dias sem uso.
-# Este robô roda no GitHub a cada 2 dias e faz uma consulta simples no banco (função ping).
+# O plano grátis do Supabase pausa o projeto quando ele não recebe "algumas consultas ao banco
+# por dia" durante uma semana. Por isso este robô roda a cada 4 horas (6 vezes por dia)
+# e faz 3 consultas reais no banco em cada execução (função ping, que lê a tabela de metas).
 # Também pode ser rodado à mão: aba Actions → "Manter Supabase ativo" → Run workflow.
 # A chave abaixo é a chave pública (anon), a mesma do config.js; ela só consegue chamar o ping.
 name: Manter Supabase ativo
 
 on:
   schedule:
-    - cron: '17 11 */2 * *'   # a cada 2 dias, por volta das 8h17 (horário de Brasília)
+    - cron: '23 */4 * * *'   # a cada 4 horas, todos os dias
   workflow_dispatch:
 
 permissions: {}
@@ -15,18 +16,24 @@ permissions: {}
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - name: Consultar o banco
         env:
           URL: https://diokrvhlcsacfsevjyig.supabase.co
           KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRpb2tydmhsY3NhY2ZzZXZqeWlnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEyMDY1NjMsImV4cCI6MjEwNjc4MjU2M30.4b1wrrUEdvPPUBUsfoEoCVzE2v_gYPcm4cdnYhy_TMs
         run: |
-          for tentativa in 1 2 3; do
+          ok=0
+          for i in 1 2 3; do
             resposta=$(curl -sS --max-time 30 -X POST "$URL/rest/v1/rpc/ping" \
               -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
-              -H "Content-Type: application/json" -d '{}') && echo "Resposta do banco: $resposta"
-            if echo "$resposta" | grep -q '"ok"'; then exit 0; fi
-            echo "Tentativa $tentativa falhou, tentando de novo em 20s..."; sleep 20
+              -H "Content-Type: application/json" -d '{}' || true)
+            echo "Consulta $i: $resposta"
+            if echo "$resposta" | grep -q '"ok"'; then ok=$((ok+1)); fi
+            sleep 15
           done
-          echo "O banco não respondeu ok. Verifique se o projeto no Supabase está pausado."; exit 1
+          if [ "$ok" -eq 0 ]; then
+            echo "O banco não respondeu. O projeto pode estar pausado: entre no Supabase e clique em Resume/Restore."
+            exit 1
+          fi
+          echo "Banco ativo ($ok de 3 consultas ok)."
